@@ -12,6 +12,7 @@ import dash
 from dash import Input, Output, State, callback, dcc, html, no_update
 import pandas as pd
 
+from analysis import analyse, export_csv, market_kpis
 from figures import (TIER_COLORS, apply_theme, empty_fig, fig_calculator, fig_dumbbell,
                      fig_gap_dumbbell, fig_gap_lines, fig_growth_vs_inflation, fig_heatmap,
                      fig_hike_scatter, fig_timeline, fig_yoy_inflation, load_data)
@@ -63,13 +64,59 @@ app.layout = html.Div(className="page", children=[
             html.Div([html.Div(id="kpi2", className="kpi-v", children="–"),
                       html.Div("median hike size", className="kpi-l")]),
             html.Div([html.Div(id="kpi3", className="kpi-v", children="–"),
-                      html.Div("streaming price index", className="kpi-l")]),
+                      html.Div("equal-weight market index", className="kpi-l")]),
             html.Div([html.Div(id="kpi4", className="kpi-v", children="–"),
                       html.Div("US inflation, same window", className="kpi-l")]),
         ]),
         html.Button(id="theme-toggle", className="theme-toggle", n_clicks=0,
                     children=[html.Span(className="dot"),
                               html.Span("Dark mode", id="theme-toggle-label")]),
+    ]),
+
+    html.Div(className="guided", children=[
+        html.Div([
+            html.Strong("Start with a guided exploration"),
+            html.Span(" or set your own filters below"),
+        ], className="guided-title"),
+        html.Div(className="quick", children=[
+            html.Button("2022–2025 clustering wave", id="guided-cluster", n_clicks=0,
+                        className="guided-btn"),
+            html.Button("Compare ad-free premiums", id="guided-adfree", n_clicks=0,
+                        className="guided-btn"),
+            html.Button("Test inflation since 2015", id="guided-inflation", n_clicks=0,
+                        className="guided-btn"),
+        ]),
+    ]),
+
+    html.Div(className="export", children=[
+        html.Div(children=[
+            html.Strong("Export this view"),
+            html.Span(" — the CSV follows the same service, tier and window filters",
+                      className="muted"),
+        ]),
+        dcc.Dropdown(id="export-dataset", value="events", clearable=False,
+                     options=[{"label": "Price changes", "value": "events"},
+                              {"label": "Monthly prices (with real prices)", "value": "monthly"},
+                              {"label": "Plan growth in selected window", "value": "plan_growth"},
+                              {"label": "Ad-free premium history", "value": "ad_gap"},
+                              {"label": "Yearly streaming vs inflation", "value": "yoy"}],
+                     style={"minWidth": "250px"}),
+        html.Button("Download CSV", id="download-csv", n_clicks=0,
+                    className="btn"),
+        dcc.Download(id="download-data"),
+    ]),
+
+    html.Div(className="findings", children=[
+        html.Div(className="findings-head", children=[
+            html.Strong("Findings for the current selection"),
+            html.Span("These sentences update with the filters", className="muted"),
+        ]),
+        html.Ul([
+            html.Li(id="finding-events"),
+            html.Li(id="finding-growth"),
+            html.Li(id="finding-cluster"),
+            html.Li(id="finding-inflation"),
+        ]),
     ]),
 
     html.Div(className="layout", children=[
@@ -206,16 +253,21 @@ app.layout = html.Div(className="page", children=[
                           "does in a cumulative index. Red above grey means streaming outpaced "
                           "inflation; grey above red means it lagged, as in 2021 when inflation spiked. "
                           "The multiple above each pair says how many times inflation the streaming "
-                          "increase was."),
+                          "increase was. This is the market benchmark across all tracked plans, "
+                          "independent of the service filter. It weights every advertised plan equally "
+                          "because subscriber counts are unavailable; it is a plan basket, not the "
+                          "average household bill."),
                  span=2),
             card("Q4 · Every plan vs inflation", "Scatter plot with reference line",
-                 "Which individual plans beat inflation over their own lifetime?",
+                 "Which individual plans beat inflation over the selected window?",
                  "fig-q4b",
-                 details=("Each bubble is one plan: horizontal position is inflation over that "
-                          "plan's own lifetime, vertical position is its price growth over the same "
-                          "window, and bubble size is how many months the window covers. Above the "
-                          "dotted line the price outran inflation; below it the price lost ground in "
-                          "real terms.")),
+                 details=("Each bubble is one plan, so there is no market weighting. Horizontal "
+                          "position is US inflation over the selected window; vertical position is "
+                          "that plan's price growth over exactly the same window; bubble size is "
+                          "months observed. Above the dotted line the plan outran inflation; below "
+                          "it the plan lost ground in real terms. This is the counterpart to Q4a: "
+                          "Q4a describes an equally weighted market basket, while Q4b shows each "
+                          "plan separately.")),
             card("Q5 · Small steps or big jumps?", "Bubble scatter plot",
                  "How do services raise prices: often and a little, or rarely and a lot?",
                  "fig-q5",
@@ -267,34 +319,12 @@ app.layout = html.Div(className="page", children=[
 # ---------------------------------------------------------------------------
 # Shared filtering
 # ---------------------------------------------------------------------------
-def filtered(services, tiers, advanced, window):
-    keep_adv = "y" in (advanced or [])
-    ev = DATA["events"]
-    mask = ev["service_name"].isin(services) & ev["tier"].isin(tiers)
-    if not keep_adv:
-        mask &= (~ev["addon"]) & (~ev["discontinued"])
-    events = ev[mask]
-
-    mo = DATA["monthly"]
-    mask = mo["service_name"].isin(services) & mo["tier"].isin(tiers)
-    if not keep_adv:
-        mask &= (~mo["addon"]) & (~mo["discontinued"])
-    monthly = mo[mask]
-
-    su = DATA["summary"]
-    mask = su["service_name"].isin(services) & su["tier"].isin(tiers)
-    if not keep_adv:
-        mask &= (~su["addon"]) & (~su["discontinued"])
-    summary = su[mask]
-
-    w0, w1 = MONTHS[window[0]], MONTHS[window[1]]
-    return (events, monthly, summary, DATA["gap"], w0, w1)
-
-
 @callback(
     Output("kpi1", "children"), Output("kpi2", "children"),
     Output("kpi3", "children"), Output("kpi4", "children"),
     Output("window-label", "children"),
+    Output("finding-events", "children"), Output("finding-growth", "children"),
+    Output("finding-cluster", "children"), Output("finding-inflation", "children"),
     Output("fig-q1", "figure"), Output("fig-q2a", "figure"), Output("fig-q2b", "figure"),
     Output("fig-q5", "figure"), Output("fig-q3a", "figure"), Output("fig-q3b", "figure"),
     Output("fig-q4a", "figure"), Output("fig-q4b", "figure"),
@@ -306,38 +336,65 @@ def update_all(services, tiers, window, advanced, theme):
     dark = theme == "dark"
     services = services or []
     tiers = tiers or []
-    events, monthly, summary, gap, w0, w1 = filtered(services, tiers, advanced, window)
-
-    ev_w = events[(events["effective_date"] >= w0) & (events["effective_date"] < w1 + pd.offsets.MonthBegin(1))]
-    hikes = ev_w[(~ev_w["is_launch"]) & (ev_w["change_usd"] > 0)]
+    view = analyse(DATA, services, tiers, advanced, window, MONTHS)
+    hikes = view.events[(~view.events["is_launch"]) & (view.events["change_usd"] > 0)]
 
     kpi1 = f"{len(hikes)}" if len(hikes) else "0"
     kpi2 = f"+{hikes['change_pct'].median():.1f}%" if len(hikes) else "–"
+    kpi3, kpi4 = market_kpis(view)
 
-    market = DATA["market"]
-    m0 = market[market["month"] >= w0]
-    if not m0.empty:
-        kpi3 = f"{m0['market_index'].iloc[-1] / m0['market_index'].iloc[0] * 100 - 100:+.1f}%"
-        kpi4 = f"{m0['cpi_index'].iloc[-1] / m0['cpi_index'].iloc[0] * 100 - 100:+.1f}%"
+    hikes_only = hikes[(hikes["change_usd"] > 0) & (~hikes["addon"])]
+    if hikes_only.empty:
+        finding_events = "No price increases in the selected services, tiers and window."
     else:
-        kpi3 = kpi4 = "–"
-
-    gap_w = gap[gap["service_name"].isin(services)]
-    gap_w = gap_w[(gap_w["month"] >= w0) & (gap_w["month"] <= w1)]
+        top = hikes_only.sort_values("change_pct", ascending=False).iloc[0]
+        finding_events = (f"{len(hikes_only)} price increases are visible. The largest is "
+                          f"{top['plan_id']} on {top['effective_date']:%d %b %Y}: "
+                          f"${top['prev_price']:.2f} to ${top['price_usd']:.2f} "
+                          f"({top['change_pct']:+.1f}%).")
+    if view.summary.empty:
+        finding_growth = "No plans have both a start and an endpoint in this selection."
+    else:
+        top_growth = view.summary.sort_values("change_pct", ascending=False).iloc[0]
+        partial = " (partial window: the plan starts after the window opens)" if top_growth["partial_window"] else ""
+        finding_growth = (f"Strongest window growth: {top_growth['plan_id']} "
+                          f"${top_growth['start_price']:.2f} to ${top_growth['end_price']:.2f} "
+                          f"({top_growth['change_pct']:+.1f}%){partial}.")
+    if hikes_only.empty:
+        finding_cluster = "No increases to analyse for clustering."
+    else:
+        monthly_counts = hikes_only.groupby(hikes_only["effective_date"].dt.to_period("M")).size()
+        peak = monthly_counts.idxmax().to_timestamp()
+        count = int(monthly_counts.max())
+        finding_cluster = (f"Peak clustering: {count} increases in {peak:%B %Y}."
+                           if count > 1 else "No month contains more than one increase.")
+    market_change = float(kpi3.strip("%"))
+    cpi_change = float(kpi4.strip("%"))
+    if abs(market_change - cpi_change) < 0.05:
+        finding_inflation = "The equal-weight market basket rose at the same rate as inflation over the selected window."
+    else:
+        verdict = "ahead of" if market_change > cpi_change else "behind"
+        finding_inflation = (f"The equal-weight market basket is {abs(market_change - cpi_change):.1f} "
+                             f"percentage points {verdict} inflation over the selected window.")
 
     figs = [
-        fig_dumbbell(summary),
-        fig_timeline(ev_w, DATA["service_colors"], dark=dark),
-        fig_heatmap(ev_w, dark=dark),
-        fig_hike_scatter(ev_w, dark=dark),
-        fig_gap_lines(gap_w, DATA["service_colors"], cols=4, dark=dark),
-        fig_gap_dumbbell(gap_w, dark=dark),
-        fig_yoy_inflation(DATA["yoy"], dark=dark) if tiers else
-        empty_fig("Select at least one plan tier"),
-        fig_growth_vs_inflation(summary, monthly, dark=dark),
+        fig_dumbbell(view.summary, view.start, view.end),
+        fig_timeline(view.events, DATA["service_colors"], dark=dark),
+        fig_heatmap(view.events, dark=dark),
+        fig_hike_scatter(view.events, dark=dark),
+        fig_gap_lines(view.gap, DATA["service_colors"], cols=4, dark=dark)
+        if {"no ads", "with ads"}.issubset(tiers) else
+        empty_fig("Select both no-ads and with-ads tiers to compare the premium"),
+        fig_gap_dumbbell(view.gap, dark=dark)
+        if {"no ads", "with ads"}.issubset(tiers) else
+        empty_fig("Select both no-ads and with-ads tiers to compare the premium"),
+        fig_yoy_inflation(view.yoy, dark=dark) if tiers and not view.monthly.empty else
+        empty_fig("Select at least one matching plan tier"),
+        fig_growth_vs_inflation(view.summary, view.monthly, dark=dark),
     ]
     return (kpi1, kpi2, kpi3, kpi4,
-            f"{w0:%b %Y} – {w1:%b %Y}",
+            f"{view.start:%b %Y} – {view.end:%b %Y}",
+            finding_events, finding_growth, finding_cluster, finding_inflation,
             *[apply_theme(f, dark) for f in figs])
 
 
@@ -397,6 +454,47 @@ def update_calc(services, mode, window, theme):
     k3 = f"+${jumps.max():.2f} ({biggest:%b %Y})" if biggest is not None else "no jumps in window"
     delta = last - first
     return f"${last:.2f}", f"{'+' if delta >= 0 else '−'}${abs(delta):.2f}", k3, fig
+
+
+# ---------------------------------------------------------------------------
+# Guided explorations — meaningful questions, not arbitrary filter presets
+# ---------------------------------------------------------------------------
+@callback(
+    Output("services", "value", allow_duplicate=True),
+    Output("tiers", "value"),
+    Output("window", "value"),
+    Output("advanced", "value"),
+    Input("guided-cluster", "n_clicks"),
+    Input("guided-adfree", "n_clicks"),
+    Input("guided-inflation", "n_clicks"),
+    prevent_initial_call=True,
+)
+def guided_exploration(cluster, adfree, inflation):
+    ctx = dash.callback_context
+    last = len(MONTHS) - 1
+    if ctx.triggered_id == "guided-cluster":
+        return ALL_SERVICES, ["no ads", "with ads"], [_month_index(2022, 10), last], ["y"]
+    if ctx.triggered_id == "guided-adfree":
+        return ALL_SERVICES, ["no ads", "with ads"], [_month_index(2020), last], ["y"]
+    return ALL_SERVICES, ALL_TIERS, [_month_index(2015), last], ["y"]
+
+
+# ---------------------------------------------------------------------------
+# CSV export — exactly the same window/filter logic as the charts
+# ---------------------------------------------------------------------------
+@callback(
+    Output("download-data", "data"),
+    Input("download-csv", "n_clicks"),
+    State("services", "value"), State("tiers", "value"),
+    State("advanced", "value"), State("window", "value"),
+    State("export-dataset", "value"),
+    prevent_initial_call=True,
+)
+def download_csv(n_clicks, services, tiers, advanced, window, dataset):
+    text = export_csv(DATA, services, tiers, advanced, window, MONTHS, dataset)
+    start, end = MONTHS[window[0]], MONTHS[window[1]]
+    return dcc.send_string(text, f"streamflation_{dataset}_{start:%Y%m}_{end:%Y%m}.csv",
+                           type="text/csv")
 
 
 # ---------------------------------------------------------------------------

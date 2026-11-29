@@ -3,3 +3,4 @@ plotly==7.1.0
 dash==4.5.0
 numpy==2.2.6
 gunicorn==23.0.0
+pytest==9.2.0

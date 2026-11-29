@@ -233,10 +233,19 @@ def _layout(fig: go.Figure, **kw) -> go.Figure:
 # ---------------------------------------------------------------------------
 # Q1 — dumbbell: launch price -> latest price per plan
 # ---------------------------------------------------------------------------
-def fig_dumbbell(summary: pd.DataFrame) -> go.Figure:
+def fig_dumbbell(summary: pd.DataFrame, start: pd.Timestamp | None = None,
+                  end: pd.Timestamp | None = None) -> go.Figure:
     if summary.empty:
         return empty_fig()
-    df = summary.sort_values("since_launch_pct", ascending=True)  # biggest rise on top
+    # Window-scoped summary uses start/end naming; keep the original full-lifetime
+    # builder compatible for direct use and older tests.
+    if "change_pct" in summary and "start_price" in summary:
+        df = summary.rename(columns={"start_price": "launch_price", "end_price": "latest_price",
+                                     "start_date": "launch_date", "end_date": "latest_date",
+                                     "change_pct": "since_launch_pct", "change_usd": "since_launch_usd"})
+    else:
+        df = summary.copy()
+    df = df.sort_values("since_launch_pct", ascending=True)  # biggest rise on top
     order = df["plan_id"].tolist()
     fig = go.Figure()
     for r in df.itertuples():
@@ -244,7 +253,9 @@ def fig_dumbbell(summary: pd.DataFrame) -> go.Figure:
             x=[r.launch_price, r.latest_price], y=[r.plan_id, r.plan_id],
             mode="lines", line=dict(color=CONNECTOR, width=3),
             hoverinfo="skip", showlegend=False))
-    for when, col in (("At launch", LAUNCH_DOT), ("Latest", TIER_COLORS["no ads"])):
+    start_label = "Window start" if start is not None else "At launch"
+    end_label = "Window end" if end is not None else "Latest"
+    for when, col in ((start_label, LAUNCH_DOT), (end_label, TIER_COLORS["no ads"])):
         vals = df["launch_price"] if when == "At launch" else df["latest_price"]
         dates = df["launch_date"] if when == "At launch" else df["latest_date"]
         fig.add_trace(go.Scatter(
@@ -257,9 +268,11 @@ def fig_dumbbell(summary: pd.DataFrame) -> go.Figure:
             hovertemplate=("<b>%{y}</b><br>" + when + ": $%{x:.2f} (%{customdata[0]})<br>"
                            "Change: +$%{customdata[2]:.2f} (+%{customdata[3]:.1f}%)<br>"
                            "Tier: %{customdata[1]}<extra></extra>")))
+    title = f"Window start → window end ({start:%b %Y} – {end:%b %Y})" if start is not None and end is not None else "At launch → latest"
     return _layout(fig, xaxis_title="Monthly price (USD)", yaxis_title=None,
                    yaxis=dict(categoryorder="array", categoryarray=order),
-                   height=min(560, max(CHART_H, 26 * len(df) + 80)), showlegend=True)
+                   height=min(560, max(CHART_H, 26 * len(df) + 80)), showlegend=True,
+                   legend_title=title)
 
 
 # ---------------------------------------------------------------------------
@@ -454,7 +467,7 @@ def fig_gap_dumbbell(gap: pd.DataFrame, dark: bool = False) -> go.Figure:
 
 
 # ---------------------------------------------------------------------------
-# Q4a — price index vs inflation, rebased at the window start
+# Q4a — year-over-year market growth vs inflation, window-filtered
 # ---------------------------------------------------------------------------
 def fig_yoy_inflation(yoy: pd.DataFrame, dark: bool = False) -> go.Figure:
     """Paired bars: each year's streaming price change vs that year's inflation.
@@ -505,10 +518,21 @@ def fig_yoy_inflation(yoy: pd.DataFrame, dark: bool = False) -> go.Figure:
 # ---------------------------------------------------------------------------
 def fig_growth_vs_inflation(summary: pd.DataFrame, monthly: pd.DataFrame,
                             dark: bool = False) -> go.Figure:
+    """Each plan's window growth against inflation over the same window."""
     if summary.empty:
         return empty_fig()
-    cpi = (monthly.sort_values("month").groupby("plan_id").agg(cpi0=("cpi", "first"), cpi1=("cpi", "last")))
-    df = summary.merge(cpi, on="plan_id", how="inner")
+    if "change_pct" in summary and "start_price" in summary:
+        df = summary.rename(columns={"start_price": "launch_price", "end_price": "latest_price",
+                                     "start_date": "launch_date", "end_date": "latest_date",
+                                     "change_pct": "since_launch_pct", "change_usd": "since_launch_usd"}).copy()
+        if {"cpi0", "cpi1"}.issubset(df.columns):
+            pass
+        else:
+            df["cpi0"] = monthly.sort_values("month")["cpi"].iloc[0]
+            df["cpi1"] = monthly.sort_values("month")["cpi"].iloc[-1]
+    else:
+        cpi = monthly.sort_values("month").groupby("plan_id").agg(cpi0=("cpi", "first"), cpi1=("cpi", "last"))
+        df = summary.merge(cpi, on="plan_id", how="inner")
     df["inflation_pct"] = ((df["cpi1"] / df["cpi0"] - 1) * 100).round(1)
     fig = px.scatter(df, x="inflation_pct", y="since_launch_pct", color="tier",
                      color_discrete_map=TIER_COLORS_THEMED["dark" if dark else "light"],
@@ -520,20 +544,19 @@ def fig_growth_vs_inflation(summary: pd.DataFrame, monthly: pd.DataFrame,
     lim = float(max(df["inflation_pct"].max(), df["since_launch_pct"].max())) + 15
     fig.add_trace(go.Scatter(x=[0, lim], y=[0, lim], mode="lines", showlegend=False,
                              line=dict(color=THEME["dark" if dark else "light"]["neutral"],
-                                       width=1.5, dash="dot"),
-                             hoverinfo="skip"))
+                                       width=1.5, dash="dot"), hoverinfo="skip"))
     fig.add_annotation(x=lim * 0.72, y=lim * 0.86, text="above this line =<br>outpaced inflation",
                        showarrow=False, font=dict(size=11,
                                                   color=THEME["dark" if dark else "light"]["muted"]))
     for tr in fig.data[:-1]:
         tr.marker.line = dict(width=1, color=THEME["dark" if dark else "light"]["paper"])
-        tr.hovertemplate = ("<b>%{customdata[0]}</b> <i>(%{customdata[6]:.0f} months)</i><br>"
-                            "Inflation since launch: +%{x:.1f}%<br>"
-                            "Price growth: +%{y:.1f}% (+$%{customdata[5]:.2f})<br>"
+        tr.hovertemplate = ("<b>%{customdata[0]}</b> <i>(%{customdata[6]:.1f} months)</i><br>"
+                            "Inflation in window: +%{x:.1f}%<br>"
+                            "Price growth in window: +%{y:.1f}% (+$%{customdata[5]:.2f})<br>"
                             "$%{customdata[1]:.2f} (%{customdata[3]}) → "
                             "$%{customdata[2]:.2f} (%{customdata[4]})<extra></extra>")
-    return _layout(fig, xaxis_title="Inflation since launch (%)",
-                   yaxis_title="Price growth since launch (%)", height=CHART_H, showlegend=True)
+    return _layout(fig, xaxis_title="Inflation in selected window (%)",
+                   yaxis_title="Price growth in selected window (%)", height=CHART_H, showlegend=True)
 
 
 # ---------------------------------------------------------------------------
