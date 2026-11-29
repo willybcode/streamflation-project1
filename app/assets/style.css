@@ -330,6 +330,64 @@ body {
 .export .muted { color: var(--text-muted); }
 .export .btn { margin-top: 0; }
 
+/* Export dropdown: the popup is a fixed-position portal outside .export, so
+   target its Dash 4 classes directly and keep the rules limited to this control. */
+#export-dataset.dash-dropdown {
+  background: var(--surface-2) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+  min-height: 38px;
+}
+#export-dataset .dash-dropdown-value,
+#export-dataset .dash-dropdown-value-item,
+#export-dataset .dash-dropdown-placeholder {
+  background: transparent !important;
+  color: var(--text) !important;
+}
+/* Dash renders this popup in a portal at the end of <body>, not inside .export. */
+.dash-dropdown-content {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border-strong) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45) !important;
+  padding: 6px !important;
+  max-height: 360px !important;
+  overflow-y: auto !important;
+}
+.dash-dropdown-content .dash-dropdown-search-container,
+.dash-dropdown-content .dash-dropdown-search,
+.dash-dropdown-content input {
+  background: var(--surface-2) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+  border-radius: 6px !important;
+}
+.dash-dropdown-content input::placeholder { color: var(--text-muted) !important; }
+.dash-dropdown-content .dash-options-list,
+.dash-dropdown-content .dash-dropdown-options {
+  background: transparent !important;
+  border-width: 0 !important;
+  color: var(--text) !important;
+}
+.dash-dropdown-content .dash-options-list-option,
+.dash-dropdown-content .dash-options-list-option-text {
+  background: transparent !important;
+  color: var(--text) !important;
+  border-width: 0 !important;
+  border-radius: 6px !important;
+  font-size: 12.5px !important;
+}
+.dash-dropdown-content .dash-options-list-option {
+  padding: 7px 9px !important;
+}
+.dash-dropdown-content .dash-options-list-option:hover,
+.dash-dropdown-content .dash-options-list-option[aria-selected="true"] {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+}
+
 /* calculator */
 .calc { margin-top: 18px; }
 .calc-controls {
