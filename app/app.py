@@ -338,12 +338,14 @@ def update_all(services, tiers, window, advanced, theme):
     tiers = tiers or []
     view = analyse(DATA, services, tiers, advanced, window, MONTHS)
     hikes = view.events[(~view.events["is_launch"]) & (view.events["change_usd"] > 0)]
+    # The findings panel excludes add-ons (a $2.99 Prime add-on is not a plan
+    # price), so the headline KPI must use the same population or the two
+    # numbers disagree on screen.
+    hikes_only = hikes[~hikes["addon"]]
 
-    kpi1 = f"{len(hikes)}" if len(hikes) else "0"
-    kpi2 = f"+{hikes['change_pct'].median():.1f}%" if len(hikes) else "–"
+    kpi1 = f"{len(hikes_only)}" if len(hikes_only) else "0"
+    kpi2 = f"+{hikes_only['change_pct'].median():.1f}%" if len(hikes_only) else "–"
     kpi3, kpi4 = market_kpis(view)
-
-    hikes_only = hikes[(hikes["change_usd"] > 0) & (~hikes["addon"])]
     if hikes_only.empty:
         finding_events = "No price increases in the selected services, tiers and window."
     else:

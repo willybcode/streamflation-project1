@@ -89,6 +89,9 @@ def test_findings_are_derived_from_current_filters():
     out = dashboard.update_all(SERVICES, TIERS, [0, 195], ["y"], "light")
     assert out[5].startswith("66 price increases")
     assert "42.9%" in out[5]
+    # The headline KPI and the findings sentence must describe the same
+    # population (add-ons excluded), or the dashboard contradicts itself.
+    assert out[0] == "66"
     assert "partial window" in out[6]
     assert "October 2025" in out[7]
     assert "behind inflation" in out[8]
