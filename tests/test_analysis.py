@@ -85,6 +85,24 @@ def test_partial_window_plan_uses_matching_inflation_period():
     assert row["end_date"].year == 2026
 
 
+def test_q1_plots_two_distinct_dots_per_plan():
+    """Regression: renaming the legend labels made both traces plot the end
+    price, so the start dot sat exactly underneath the end dot and vanished."""
+    fig = dashboard.update_all(SERVICES, TIERS, [0, 195], ["y"], "light")[9]
+    starts = [t for t in fig.data if t.name == "Window start"]
+    ends = [t for t in fig.data if t.name == "Window end"]
+    assert len(starts) == 1 and len(ends) == 1
+
+    start_x = list(starts[0].x)
+    end_x = list(ends[0].x)
+    assert len(start_x) == len(end_x) == 20
+    # Nearly every plan changed price over 16 years, so the two arrays must differ.
+    changed = sum(a != b for a, b in zip(start_x, end_x))
+    assert changed >= 15, f"only {changed} plans show a start-to-end difference"
+    # And the start prices must be the window-start prices, not the latest ones.
+    assert min(start_x) <= min(end_x)
+
+
 def test_findings_are_derived_from_current_filters():
     out = dashboard.update_all(SERVICES, TIERS, [0, 195], ["y"], "light")
     assert out[5].startswith("66 price increases")

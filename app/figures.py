@@ -254,10 +254,14 @@ def fig_dumbbell(summary: pd.DataFrame, start: pd.Timestamp | None = None,
             mode="lines", line=dict(color=CONNECTOR, width=3),
             hoverinfo="skip", showlegend=False))
     start_label = "Window start" if start is not None else "At launch"
-    end_label = "Window end" if end is not None else "Latest"
-    for when, col in ((start_label, LAUNCH_DOT), (end_label, TIER_COLORS["no ads"])):
-        vals = df["launch_price"] if when == "At launch" else df["latest_price"]
-        dates = df["launch_date"] if when == "At launch" else df["latest_date"]
+    end_label = "Window end" if start is not None else "Latest"
+    # Select by position, not by display label: comparing `when` to "At launch"
+    # silently broke once that label became "Window start", so both traces
+    # plotted the end price and the start dot hid underneath the end dot.
+    for is_start, when, col in ((True, start_label, LAUNCH_DOT),
+                                (False, end_label, TIER_COLORS["no ads"])):
+        vals = df["launch_price"] if is_start else df["latest_price"]
+        dates = df["launch_date"] if is_start else df["latest_date"]
         fig.add_trace(go.Scatter(
             x=vals, y=df["plan_id"], mode="markers", name=when,
             marker=dict(size=11, color=col,
